@@ -49,8 +49,8 @@ cp .env.example .env
 Dieses Projekt befindet sich noch im Aufbau. Aktuell entstehen nach und nach die einzelnen Bausteine (siehe [Issues](../../issues)):
 
 - [x] Projekt-Setup
-- [ ] Gemini API Client
-- [ ] Tools (Taschenrechner, Web-Suche, Dateisystem)
+- [x] Gemini API Client
+- [x] Tools (Taschenrechner, Web-Suche, Dateisystem)
 - [ ] ReAct-Loop (Kernlogik)
 - [ ] CLI-Interface
 - [ ] Error Handling & Safety
