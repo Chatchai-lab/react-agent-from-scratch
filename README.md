@@ -141,6 +141,23 @@ Ein neues Tool ist eine Klasse mit `name`, `description`, `parameters` (JSON-Sch
 - **Kostenkontrolle**: Eine Warnung erscheint nach 30 API-Aufrufen oder 100.000 Tokens pro Session (anpassbar über `max_calls` und `max_tokens` im `Agent`).
 - Der **API-Key** steht nur in `.env` (nicht im Repo). Websuche-Ergebnisse sind unvertrauenswürdiger Text: Der Agent kann daraus keine Dateien außerhalb von `workspace/` schreiben, folgt aber eventuell Anweisungen darin.
 
+## Tests
+
+```bash
+pip install -r requirements.txt
+pytest
+```
+
+Die Tests brauchen **keinen API-Key und kein Netzwerk**: Der Gemini-Client wird durch einen gefälschten Client ersetzt, der vorbereitete Antworten liefert (`tests/test_agent.py`, `tests/test_cli.py`). Die Websuche wird gemockt. Bei jedem Push und Pull Request läuft `pytest` automatisch in GitHub Actions (`.github/workflows/tests.yml`).
+
+Abgedeckt sind:
+- **Agent-Schleife**: Function-Call führt das richtige Tool mit den richtigen Argumenten aus, die Schleife endet bei der finalen Antwort, Iterations-Limit, Tool-Fehler, unbekanntes Tool, fehlende Pflichtfelder, leere Modellantwort, Verlauf über mehrere Fragen
+- **Client**: Retry mit Backoff bei 429 und Netzwerkfehlern, klare Fehlermeldungen (`tests/test_client.py`)
+- **Tools**: Taschenrechner, Websuche, Dateisystem inklusive Sandbox
+- **CLI**: Ausgabeformat, Einzelfrage, interaktiver Modus, Strg+C, API-Fehler
+
+Eine Prozentzahl für die Abdeckung wird bewusst nicht verfolgt. Wichtig ist, dass die Kernszenarien der Schleife getestet sind.
+
 ## Gemini Free-Tier
 
 Der Agent nutzt `gemini-2.5-flash` über den kostenlosen Tier von Google AI Studio. Der Tier hat **Minuten- und Tageslimits**, die sich ändern können und pro Projekt gelten. Die aktuellen Werte stehen unter [ai.google.dev/gemini-api/docs/rate-limits](https://ai.google.dev/gemini-api/docs/rate-limits). Wegen dieser Limits gibt es im Projekt Retry mit Backoff, eine Warnung bei vielen Aufrufen und ein Iterations-Limit. Jede Schleifen-Runde ist ein eigener API-Aufruf, eine Frage mit zwei Tool-Aufrufen braucht also mehrere davon.
