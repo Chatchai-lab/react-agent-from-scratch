@@ -18,9 +18,11 @@ from src.agent import (
     ERROR,
     OBSERVATION,
     THOUGHT,
+    WARNING,
     Agent,
     Step,
 )
+from src.errors import GeminiAPIError
 
 MAX_OBSERVATION_CHARS = 600
 EXIT_WORDS = {"exit", "quit", "q", ":q"}
@@ -31,6 +33,7 @@ STYLES = {
     ACTION: ("🔧 Action     ", "yellow"),
     OBSERVATION: ("👁  Observation", "cyan"),
     ERROR: ("⚠  Hinweis    ", "red"),
+    WARNING: ("⚠  Warnung    ", "yellow"),
 }
 
 
@@ -88,8 +91,11 @@ def ask(agent: Agent, console: Console, question: str) -> bool:
     except KeyboardInterrupt:
         console.print(Text("\nAbgebrochen.", style="yellow"))
         return False
-    except Exception as e:
-        console.print(Text(f"Fehler: {e}", style="bold red"))
+    except GeminiAPIError as e:
+        console.print(Text(f"API-Fehler: {e}", style="bold red"))
+        return False
+    except Exception as e:  # letzte Absicherung: nie einen Stacktrace zeigen
+        console.print(Text(f"Unerwarteter Fehler ({type(e).__name__}): {e}", style="bold red"))
         return False
 
 

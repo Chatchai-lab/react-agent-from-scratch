@@ -12,6 +12,10 @@ class Tool(ABC):
     def run(self, args: dict) -> str:
         ...
 
+    def missing_args(self, args: dict) -> list[str]:
+        """Pflichtfelder laut Schema, die in args fehlen."""
+        return [name for name in self.parameters.get("required", []) if name not in args]
+
     def to_function_declaration(self) -> types.FunctionDeclaration:
         return types.FunctionDeclaration(
             name=self.name,
