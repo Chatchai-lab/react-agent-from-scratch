@@ -1,21 +1,87 @@
 # react-agent-from-scratch
 
-Ein minimaler ReAct-Agent (Reasoning + Acting), gebaut ausschließlich mit rohen Google-Gemini-API-Calls — ganz ohne Agenten-Framework wie LangChain, LangGraph oder CrewAI.
+Ein minimaler **ReAct-Agent** (Reasoning + Acting), gebaut ausschließlich mit rohen Google-Gemini-API-Calls, ganz ohne Agenten-Framework wie LangChain, LangGraph oder CrewAI.
+
+```
+Frage> Was ist 15% von 240 und wer hat den Eiffelturm gebaut?
+
+🔧 Action       calculator(expression='0.15 * 240')
+👁  Observation  36
+🔧 Action       web_search(query='Eiffelturm Erbauer')
+👁  Observation  1. Eiffelturm – Wikipedia ...
+╭──────────────── Antwort ────────────────╮
+│ 15% von 240 sind 36. Der Eiffelturm ... │
+╰─────────────────────────────────────────╯
+```
+*(Beispielausgabe, gekürzt. Ein vollständiger Ablauf steht in [`examples/demo_run.md`](examples/demo_run.md).)*
 
 ## Worum geht's?
 
-Dieses Projekt ist ein Lernprojekt. Ziel ist es, die Reasoning→Action→Observation-Schleife, die hinter praktisch jedem AI-Agenten steckt, von Grund auf selbst zu verstehen und zu implementieren — bevor High-Level-Frameworks diese Logik abstrahieren.
+Dieses Projekt ist ein **Lernprojekt**. Ziel ist es, die Reasoning→Action→Observation-Schleife, die hinter praktisch jedem KI-Agenten steckt, von Grund auf selbst zu verstehen und zu implementieren, bevor High-Level-Frameworks diese Logik abstrahieren.
+
+**Warum "from scratch" statt Framework?** Frameworks sind nützlich, verstecken aber genau das, was man beim Lernen sehen will: Was schickt der Agent an das Modell? Wie kommt ein Tool-Aufruf zurück? Wann hört die Schleife auf? Hier ist die Schleife eine gut lesbare `for`-Schleife in einer Datei (`src/agent.py`), und im Terminal sieht man jeden Schritt live.
 
 Der Agent kann:
 - über mehrere Schritte selbstständig entscheiden, ob und welches Tool er braucht
-- eigene Tools nutzen (u.a. Taschenrechner, Web-Suche, Dateisystem-Zugriff)
-- seinen Denk- und Handlungsverlauf transparent im Terminal anzeigen
+- Tools nutzen: Taschenrechner, Websuche, Dateisystem (gesandboxt)
+- seinen Denk- und Handlungsverlauf im Terminal anzeigen (Thought / Action / Observation)
+- in einer Session Folgefragen beantworten (der Verlauf bleibt erhalten)
+- API-Fehler (Rate Limit, Netzwerk) abfangen und mit Backoff wiederholen
+
+## Architektur
+
+```mermaid
+flowchart TD
+    U[Nutzerfrage] --> H[Verlauf: contents]
+    H --> M[Gemini-Modell<br/>client.py]
+    M --> D{Function-Call<br/>in der Antwort?}
+    D -- nein --> A[Finale Antwort]
+    D -- ja --> T[Tool aus der Registry ausführen<br/>Action]
+    T --> O[Ergebnis als function_response<br/>Observation]
+    O --> H
+    D -. Limit erreicht .-> X[Kontrollierter Abbruch]
+```
+
+Die Kernidee: **Das Modell hat kein Gedächtnis.** Bei jedem Aufruf schickt der Agent den kompletten Verlauf (Frage, bisherige Modellantworten, Tool-Ergebnisse) zusammen mit der System-Anweisung und den Tool-Definitionen mit. Das Modell schlägt Tool-Aufrufe nur vor, ausgeführt werden sie vom eigenen Code.
+
+Der Kern in Kurzform (`src/agent.py`):
+
+```python
+for iteration in range(1, max_iterations + 1):
+    response = client.send_message(contents, tools=tools, system_instruction=...)
+    contents.append(response.candidates[0].content)          # Modell-Antwort merken
+    calls = [p.function_call for p in parts if p.function_call]
+    if not calls:
+        return answer                                         # fertig
+    for call in calls:
+        result = tool.run(call.args)                          # Action
+        # Observation: Ergebnis zurück an das Modell
+        contents.append(Content(role="user", parts=[Part.from_function_response(...)]))
+```
+
+### Projektstruktur
+
+```
+src/
+├── agent.py        # ReAct-Schleife (Kern)
+├── client.py       # Gemini-Wrapper mit Retry und Backoff
+├── cli.py          # Terminal-Interface mit rich
+├── usage.py        # Zähler für API-Aufrufe und Tokens
+├── errors.py       # verständliche API-Fehler
+├── config.py       # liest GEMINI_API_KEY aus .env
+└── tools/          # Tool-Basisklasse, Registry und die Tools
+tests/              # pytest, Gemini ist überall gemockt
+examples/           # manuelle Checks und ein dokumentierter Beispiellauf
+```
 
 ## Tech-Stack
 
 - Python 3.11+
 - [google-genai](https://github.com/googleapis/python-genai) (Gemini API, kostenloser Tier)
-- Kein Agenten-Framework — bewusst alles "from scratch"
+- [rich](https://github.com/Textualize/rich) für die farbige Terminal-Ausgabe
+- [ddgs](https://pypi.org/project/ddgs/) für die Websuche ohne API-Key
+- pytest
+- Kein Agenten-Framework, bewusst alles "from scratch"
 
 ## Setup
 
@@ -31,18 +97,38 @@ source venv/bin/activate   # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Anschließend einen kostenlosen Gemini-API-Key erstellen: [ai.google.dev](https://ai.google.dev)
+Einen kostenlosen Gemini-API-Key erstellen: [ai.google.dev](https://ai.google.dev) (Google-Konto genügt, keine Kreditkarte nötig).
 
 ```bash
 cp .env.example .env
 # .env öffnen und GEMINI_API_KEY mit dem eigenen Key ausfüllen
 ```
 
+## Nutzung
+
+```bash
+# Einzelfrage
+python -m src.cli "Wie viel ist 12*8 und was ist die Hauptstadt von Peru?"
+
+# Interaktiver Modus (mehrere Fragen, der Agent merkt sich die Unterhaltung)
+python -m src.cli
+
+# Erst eine Frage stellen, dann weitermachen
+python -m src.cli -i "Was ist 15% von 240?"
+
+# Maximale Schleifen-Durchläufe ändern (Standard 10)
+python -m src.cli --max-steps 5 "..."
+```
+
+Ein dokumentierter Beispiellauf steht in [`examples/demo_run.md`](examples/demo_run.md).
+
 ## Tools
 
-- **Taschenrechner** — sichere, `ast`-basierte Auswertung mathematischer Ausdrücke (kein `eval()`)
-- **Web-Suche** — nutzt [ddgs](https://pypi.org/project/ddgs/) (DuckDuckGo-Metasuche). Bewusst gewählt, weil kostenlos und **ohne API-Key** nutzbar — vermeidet ein weiteres Secret in `.env` und passt zum Free-Tier-Ansatz dieses Projekts. Alternativen wie Google Custom Search oder Bing Web Search erfordern jeweils eigene API-Keys/Setup.
-- **Dateisystem** — `read_file` und `write_file` als zwei separate Tools statt einem Tool mit `action`-Parameter: kleinere, eindeutige Schemas pro Tool, und Gemini kann nicht `action="write"` ohne `content` senden, weil das Schema es für `read_file` gar nicht erst anbietet. Beide sind strikt auf das Verzeichnis `workspace/` gesandboxt (Pfad-Traversal via `../` und absolute Pfade werden zuverlässig blockiert), Datei- und Inhaltsgröße sind auf 100 KB begrenzt.
+- **Taschenrechner**: sichere, `ast`-basierte Auswertung mathematischer Ausdrücke (kein `eval()`)
+- **Websuche**: nutzt [ddgs](https://pypi.org/project/ddgs/) (DuckDuckGo-Metasuche). Bewusst gewählt, weil kostenlos und **ohne API-Key** nutzbar. Das vermeidet ein weiteres Secret in `.env` und passt zum Free-Tier-Ansatz dieses Projekts. Alternativen wie Google Custom Search oder Bing Web Search erfordern jeweils eigene API-Keys.
+- **Dateisystem**: `read_file` und `write_file` als zwei separate Tools statt eines Tools mit `action`-Parameter. Die Schemas bleiben kleiner und eindeutiger, und das Modell kann nicht `action="write"` ohne `content` senden. Beide sind strikt auf das Verzeichnis `workspace/` gesandboxt (Pfad-Traversal via `../` und absolute Pfade werden blockiert), Datei- und Inhaltsgröße sind auf 100 KB begrenzt.
+
+Ein neues Tool ist eine Klasse mit `name`, `description`, `parameters` (JSON-Schema) und einer `run(args)`-Methode, die einen String zurückgibt. Danach wird es in `src/tools/__init__.py` in die Registry eingetragen.
 
 ## Sicherheit
 
@@ -55,25 +141,18 @@ cp .env.example .env
 - **Kostenkontrolle**: Eine Warnung erscheint nach 30 API-Aufrufen oder 100.000 Tokens pro Session (anpassbar über `max_calls` und `max_tokens` im `Agent`).
 - Der **API-Key** steht nur in `.env` (nicht im Repo). Websuche-Ergebnisse sind unvertrauenswürdiger Text: Der Agent kann daraus keine Dateien außerhalb von `workspace/` schreiben, folgt aber eventuell Anweisungen darin.
 
-## 🚧 Status: In aktiver Entwicklung
+## Gemini Free-Tier
 
-Dieses Projekt befindet sich noch im Aufbau. Aktuell entstehen nach und nach die einzelnen Bausteine (siehe [Issues](../../issues)):
+Der Agent nutzt `gemini-2.5-flash` über den kostenlosen Tier von Google AI Studio. Der Tier hat **Minuten- und Tageslimits**, die sich ändern können und pro Projekt gelten. Die aktuellen Werte stehen unter [ai.google.dev/gemini-api/docs/rate-limits](https://ai.google.dev/gemini-api/docs/rate-limits). Wegen dieser Limits gibt es im Projekt Retry mit Backoff, eine Warnung bei vielen Aufrufen und ein Iterations-Limit. Jede Schleifen-Runde ist ein eigener API-Aufruf, eine Frage mit zwei Tool-Aufrufen braucht also mehrere davon.
 
-- [x] Projekt-Setup
-- [x] Gemini API Client
-- [x] Tools (Taschenrechner, Web-Suche, Dateisystem)
-- [ ] ReAct-Loop (Kernlogik)
-- [ ] CLI-Interface
-- [ ] Error Handling & Safety
-- [ ] Tests
-- [ ] Vollständige Dokumentation
+## Was ich dabei gelernt habe
 
-Eine ausführliche README mit Setup-Anleitung, Architektur-Diagramm und Beispiel-Läufen folgt, sobald der Agent funktionsfähig ist.
-
-## Warum "from scratch"?
-
-Frameworks sind großartig, um produktiv zu sein — aber sie verstecken oft genau die Mechanik, die man verstehen muss, um Agenten wirklich zu begreifen. Dieses Projekt ist der bewusste Umweg: erst das Prinzip verstehen, dann (in späteren Projekten) Frameworks nutzen.
+- **Die API hat kein Gedächtnis.** Ein "Gespräch" entsteht nur, weil man den Verlauf bei jedem Aufruf neu mitschickt. Das erklärt auch, warum lange Sessions mehr Tokens kosten.
+- **Das Modell führt keine Tools aus.** Es schlägt einen Aufruf vor (`function_call`), der eigene Code führt ihn aus und gibt das Ergebnis als `function_response` zurück. Die ganze "Agent-Magie" ist diese Schleife.
+- **Fehler sind Futter für das Modell.** Meldet ein Tool einen Fehler oder fehlt ein Pflichtfeld, geht die Meldung als Text zurück an das Modell. Es korrigiert den Aufruf oft selbst, statt dass das Programm abstürzt.
+- **Ein Limit gehört in jede Schleife.** Ohne Iterations-Limit kann ein Agent endlos weiterlaufen und Kontingent verbrauchen.
+- **Mocken statt echt aufrufen.** Mit einem gefälschten Client lässt sich die Schleife deterministisch testen, ohne API-Key und ohne Kontingent.
 
 ## Lizenz
 
-MIT (folgt)
+[MIT](LICENSE)
