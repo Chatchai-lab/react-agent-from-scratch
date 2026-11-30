@@ -15,6 +15,8 @@ from typing import Callable
 
 from google.genai import types
 
+from src.usage import DEFAULT_MAX_CALLS, DEFAULT_MAX_TOKENS, UsageTracker
+
 DEFAULT_MAX_ITERATIONS = 10
 
 # Art eines Schritts im Verlaufs-Log
@@ -23,6 +25,7 @@ ACTION = "action"
 OBSERVATION = "observation"
 ANSWER = "answer"
 ERROR = "error"
+WARNING = "warning"
 
 SYSTEM_INSTRUCTION = """Du bist ein Assistent, der Aufgaben Schritt für Schritt löst und dafür Tools benutzen kann.
 
@@ -63,12 +66,15 @@ class Agent:
         max_iterations: int = DEFAULT_MAX_ITERATIONS,
         system_instruction: str = SYSTEM_INSTRUCTION,
         on_step: Callable[[Step], None] | None = None,
+        max_calls: int = DEFAULT_MAX_CALLS,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
     ):
         self.client = client
         self.registry = registry
         self.max_iterations = max_iterations
         self.system_instruction = system_instruction
         self.on_step = on_step
+        self.usage = UsageTracker(max_calls=max_calls, max_tokens=max_tokens)  # gilt für die ganze Session
         self.contents: list[types.Content] = []  # Konversationsverlauf, bleibt zwischen Fragen erhalten
 
     def reset(self) -> None:
@@ -91,6 +97,9 @@ class Agent:
                 response = self.client.send_message(
                     self.contents, tools=tools, system_instruction=self.system_instruction
                 )
+
+                for warning in self.usage.record(response):
+                    record(Step(WARNING, warning))
 
                 content = self._model_content(response)
                 if content is None:
@@ -145,8 +154,15 @@ class Agent:
         """Führt ein Tool aus. Fehler gehen als Text an das Modell zurück, damit es korrigieren kann."""
         if name not in self.registry.names():
             return f"Fehler: Unbekanntes Tool '{name}'. Verfügbar: {', '.join(self.registry.names())}."
+        tool = self.registry.get(name)
+        missing = tool.missing_args(args)
+        if missing:
+            return (
+                f"Fehler: Für das Tool '{name}' fehlen Pflichtfelder: {', '.join(missing)}. "
+                "Rufe es erneut mit allen Pflichtfeldern auf."
+            )
         try:
-            return str(self.registry.get(name).run(args))
+            return str(tool.run(args))
         except Exception as e:
             return f"Fehler: Tool '{name}' ist mit {type(e).__name__} fehlgeschlagen: {e}"
 
