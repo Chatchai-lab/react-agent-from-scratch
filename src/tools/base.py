@@ -31,3 +31,6 @@ class ToolRegistry:
 
     def get(self, name: str) -> Tool:
         return self._tools[name]
+
+    def names(self) -> list[str]:
+        return list(self._tools)
